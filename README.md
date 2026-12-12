@@ -203,6 +203,4 @@ RailGuard AI is an academic research prototype built for educational and experim
 * **Dibyaprakash Kanungo**
 * **Roshan Subudhi**
 
-## License
-
 Intended for educational and research use.
