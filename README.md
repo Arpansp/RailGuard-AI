@@ -1,295 +1,208 @@
-# 🚆 RailGuard AI
+# RailGuard AI
 
-RailGuard AI is a TinyML-based railway track abnormality monitoring system using ESP32-S3 and MPU6050 vibration sensing. It uses on-device machine learning for real-time abnormality classification and distance prediction, with automated alerts through LEDs and a buzzer, standalone operation, and a live Wi-Fi dashboard for monitoring.
+[![Controller](https://img.shields.io/badge/MCU-ESP32--S3-blue)](https://www.espressif.com/en/products/socs/esp32-s3)
+[![Python](https://img.shields.io/badge/Python-3.x-yellow)](https://www.python.org/)
+[![ML](https://img.shields.io/badge/TinyML-Random%20Forest%20%2F%20Emlearn-green)](https://github.com/emlearn/emlearn)
+[![Platform](https://img.shields.io/badge/Firmware-Arduino%20IDE-orange)](https://www.arduino.cc/en/software)
+[![Status](https://img.shields.io/badge/Status-Prototype-brightgreen)]()
 
-### TinyML-Based Railway Track Abnormality Monitoring System
+**TinyML-based railway track abnormality monitoring on an ESP32-S3.**
 
-![ESP32](https://img.shields.io/badge/Controller-ESP32--S3-blue)
-![Python](https://img.shields.io/badge/Python-3.x-yellow)
-![Machine Learning](https://img.shields.io/badge/ML-Random%20Forest-green)
-![Platform](https://img.shields.io/badge/Platform-Arduino%20IDE-orange)
-![Status](https://img.shields.io/badge/Project-Prototype-success)
+RailGuard AI samples three-axis vibration data from an MPU6050 accelerometer and runs two Random Forest models directly on an ESP32-S3 microcontroller. It classifies track conditions (`NORMAL` vs. `ABNORMAL`), estimates vibration distance characteristics, and triggers local LED/buzzer alerts without relying on cloud connectivity. When connected to Wi-Fi, it also streams live telemetry and inference results over TCP to a Streamlit dashboard.
 
-## 📌 Overview
+---
 
-**RailGuard AI** is a TinyML-based railway track abnormality monitoring system designed to identify potential track irregularities through vibration analysis.
+## System Architecture
 
-The system uses an ESP32-S3 microcontroller and an MPU6050 accelerometer to collect vibration data. Machine learning models deployed directly on the ESP32 perform real-time abnormality classification and distance prediction.
+All signal processing and ML inference happen locally on the ESP32-S3. The Wi-Fi link to the dashboard is optional and used strictly for visualization and logging.
 
-The system operates independently without requiring continuous cloud connectivity. It also provides a Wi-Fi-based dashboard for live sensor visualization, monitoring, and analysis.
-
-## 🎯 Objectives
-
-- Monitor railway track vibration patterns using an MPU6050 sensor.
-- Detect abnormal vibration patterns using machine learning.
-- Perform on-device inference using TinyML.
-- Estimate distance-related vibration characteristics.
-- Generate alerts using LEDs and a buzzer.
-- Provide a standalone monitoring system with optional Wi-Fi dashboard connectivity.
-
-## 🏗️ System Architecture
-
-```text
-       MPU6050 Sensor
-              |
-              v
-         ESP32-S3
-              |
-       Vibration Data
-              |
-              v
-       Feature Extraction
-              |
-       +------+------+
-       |             |
-       v             v
-  Random Forest   Random Forest
-  Classifier      Regressor
-       |             |
-       v             v
-  Abnormality     Distance
-  Detection       Prediction
-       |
-       v
-  Alert Mechanism
-       |
-  +----+-----+
-  |    |     |
- LED Buzzer  Motor
-
-       ESP32-S3
-           |
-       Wi-Fi / TCP
-           |
-           v
-    Streamlit Dashboard
+```mermaid
+flowchart TD
+    A[MPU6050 Accelerometer<br/>200 Hz Sampling] --> B[ESP32-S3<br/>100-Sample Windowing]
+    B --> C[Feature Extraction<br/>RMS & Peak-to-Peak]
+    C --> D[Random Forest Classifier<br/>Abnormality Detection]
+    C --> E[Random Forest Regressor<br/>Distance Prediction]
+    D --> F[Local Alert Controller]
+    E --> F
+    F --> G[Status LEDs & Buzzer]
+    B -.->|Wi-Fi / TCP Stream| H[Streamlit Dashboard]
+    I[SPST Switch] --> J[Vibration Motor Module<br/>Test Excitation]
 ```
 
-## 🛠️ Hardware Requirements
+---
 
-| Component | Purpose | Quantity |
-|---|---|---:|
-| ESP32-S3 N16R8 | Main microcontroller | 1 |
-| MPU6050 | Vibration sensing | 1 |
-| Vibration Motor Module | Vibration generation | 1 |
-| Green LED | Normal status indication | 1 |
-| Red LED | Abnormality indication | 1 |
-| Buzzer | Audio alert | 1 |
-| SPST Switch | Motor ON/OFF control | 1 |
-| Resistors | Circuit connections | As required |
-| External 5V Supply | Motor module power | 1 |
+## Signal Processing & ML Pipeline
 
-## 📍 Pin Configuration
+The firmware processes vibration data in fixed time windows and runs C++ models exported from Python via [Emlearn](https://github.com/emlearn/emlearn).
 
-| Component | ESP32-S3 GPIO |
-|---|---|
-| MPU6050 SDA | GPIO 8 |
-| MPU6050 SCL | GPIO 9 |
-| Vibration Motor Module IN | GPIO 10 |
-| SPST Switch | GPIO 12 |
-| Green LED | GPIO 4 |
-| Red LED | GPIO 5 |
-| Buzzer | GPIO 6 |
+### End-to-End Flow
 
-**Additional connections:**
-- MPU6050 VCC → 3.3V
-- MPU6050 GND → GND
-- Motor module VCC → External 5V
-- Motor module GND → Common GND
-- SPST switch → GPIO 12 and GND
-- 10 kΩ pull-up resistor → GPIO 12 and 3.3V
+1. **Acquisition:** The MPU6050 samples three-axis acceleration (`AX`, `AY`, `AZ`) at **200 Hz**.
+2. **Windowing:** Readings are buffered into **100-sample windows** (0.5 seconds per window).
+3. **Feature Extraction:** Time-domain statistical features are computed on-device for each window.
+4. **On-Device Inference:** Compiled C++ Random Forest headers run locally—no external inference server required.
+5. **Actuation & Telemetry:** Outputs drive the LEDs and buzzer immediately and stream over Wi-Fi/TCP if the dashboard is connected.
 
-Ensure the ESP32 and external motor supply share a common ground.
+### Models
 
-## 🧠 Machine Learning Implementation
+Models are trained in Python with `scikit-learn` and converted to standalone C++ header files (`firmware/abnormality_model.h` and `firmware/distance_model.h`) using `emlearn`.
 
-RailGuard AI uses two Random Forest models.
+| Model | Algorithm | Output | Input Features |
+| :--- | :--- | :--- | :--- |
+| **Abnormality Detector** | Random Forest Classifier | `NORMAL` / `ABNORMAL` | `AX RMS`, `AY RMS`, `AZ RMS`, `Resultant RMS`, `AX Peak-to-Peak`, `AY Peak-to-Peak`, `AZ Peak-to-Peak` |
+| **Distance Estimator** | Random Forest Regressor | Continuous distance estimate | `AX RMS`, `AY RMS`, `AZ RMS` |
 
-### 1. Abnormality Classification
+---
 
-A Random Forest Classifier identifies vibration patterns and classifies them into:
+## Hardware Setup
 
-- NORMAL
-- ABNORMAL
+### Bill of Materials
 
-**Input Features:**
-- AX RMS
-- AY RMS
-- AZ RMS
-- Resultant RMS
-- AX Peak-to-Peak
-- AY Peak-to-Peak
-- AZ Peak-to-Peak
+| Component | Role | Qty |
+| :--- | :--- | :---: |
+| **ESP32-S3 N16R8** | Main MCU & TinyML inference | 1 |
+| **MPU6050** | 3-axis vibration sensing (I²C) | 1 |
+| **Vibration Motor Module** | Controlled vibration excitation for testing | 1 |
+| **Green LED** | Normal status indicator | 1 |
+| **Red LED** | Warning / abnormality indicator | 1 |
+| **Buzzer** | Audible abnormality alarm | 1 |
+| **SPST Switch** | Manual motor ON/OFF toggle | 1 |
+| **External 5V Power Supply** | Dedicated power for the vibration motor | 1 |
+| **Resistors** | Current limiting (LEDs) & 10 kΩ pull-up (switch) | As needed |
 
-### 2. Distance Prediction
+### Pinout
 
-A Random Forest Regressor estimates distance-related vibration characteristics using:
+| Peripheral | Pin / Signal | ESP32-S3 GPIO |
+| :--- | :--- | :--- |
+| **MPU6050** | SDA | `GPIO 8` |
+| **MPU6050** | SCL | `GPIO 9` |
+| **Vibration Motor Module** | IN | `GPIO 10` |
+| **SPST Switch** | Signal | `GPIO 12` |
+| **Green LED** | Anode (via resistor) | `GPIO 4` |
+| **Red LED** | Anode (via resistor) | `GPIO 5` |
+| **Buzzer** | Signal | `GPIO 6` |
 
-- AX RMS
-- AY RMS
-- AZ RMS
+### Power & Wiring Notes
 
-### Model Deployment
+* **MPU6050:** Connect `VCC` to `3.3V` and `GND` to `GND`.
+* **Vibration Motor Module:** Connect `VCC` to the **external 5V supply** and `GND` to **common GND**.
+* **SPST Switch:** Wire between `GPIO 12` and `GND`, with a **10 kΩ pull-up resistor** between `GPIO 12` and `3.3V`.
 
-The machine learning models are trained and evaluated using Python and scikit-learn. They are converted into C++ model representations using Emlearn and deployed directly onto the ESP32-S3.
+> [!IMPORTANT]
+> The ESP32-S3 and the external 5V motor power supply **must share a common ground (GND)** for reliable control signals and to prevent erratic behavior.
 
-This enables local inference without requiring a separate Python inference server.
+---
 
-## ⚙️ Working Methodology
+## Alert States
 
-1. **Data Acquisition:** MPU6050 continuously captures three-axis acceleration data.
-2. **Signal Processing:** Sensor readings are collected at 200 Hz and processed in 100-sample windows.
-3. **Feature Extraction:** Statistical vibration features are calculated from the sensor readings.
-4. **Abnormality Detection:** The onboard Random Forest Classifier predicts the vibration condition.
-5. **Distance Prediction:** The regression model estimates distance-related characteristics.
-6. **Alert Generation:** LEDs and buzzer indicate the detected condition.
-7. **Live Monitoring:** Sensor readings and predictions are transmitted over Wi-Fi/TCP to the Streamlit dashboard.
+| System State | Green LED (`GPIO 4`) | Red LED (`GPIO 5`) | Buzzer (`GPIO 6`) |
+| :--- | :---: | :---: | :---: |
+| **NORMAL** | ON | OFF | OFF |
+| **WARNING** | OFF | ON | OFF |
+| **ABNORMAL** | OFF | ON | ON |
 
-## 🚨 Alert Mechanism
+> **Note:** The vibration motor module is independently enabled or disabled via the physical SPST switch.
 
-| Condition | Green LED | Red LED | Buzzer |
-|---|---|---|---|
-| NORMAL | ON | OFF | OFF |
-| WARNING | OFF | ON | OFF |
-| ABNORMAL | OFF | ON | ON |
+---
 
-The vibration motor module has independent ON/OFF control through the SPST switch.
+## Getting Started
 
-## 💻 Software Requirements
+### Prerequisites
 
-- Arduino IDE
-- ESP32 Arduino Core
-- Python 3.x
-- Streamlit
-- NumPy
-- Pandas
-- Scikit-learn
-- Joblib
-- Emlearn
-- Matplotlib
-
-## 📂 Project Structure
-
-```text
-RailGuard-AI/
-│
-├── data/
-│   └── final_experiment/
-│
-├── firmware/
-│   ├── abnormality_model.h
-│   └── distance_model.h
-│
-├── models/
-│   ├── railguard_ai_model.pkl
-│   └── railguard_abnormality_model.pkl
-│
-├── python/
-│   ├── dashboard.py
-│   ├── inspect_models.py
-│   ├── export_models.py
-│   └── validate_real_data.py
-│
-├── README.md
-└── requirements.txt
-```
-
-## 🚀 Installation and Setup
+* **Firmware:** Arduino IDE with the **ESP32 Arduino Core** installed
+* **Host (Dashboard & ML scripts):** Python 3.x
 
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/RailGuard-AI.git
+git clone [https://github.com/Arpansp/RailGuard-AI.git](https://github.com/Arpansp/RailGuard-AI.git)
 cd RailGuard-AI
 ```
 
-### 2. Install Python Dependencies
+### 2. Set Up the Python Environment
 
 ```bash
 python -m venv .venv
 ```
 
-Activate the environment on Windows:
+Activate the virtual environment:
 
-```bash
-.venv\Scripts\activate
-```
+* **Windows (PowerShell/CMD):**
+  ```bash
+  .venv\Scripts\activate
+  ```
+* **macOS / Linux:**
+  ```bash
+  source .venv/bin/activate
+  ```
 
-Install the required packages:
+Install dependencies:
 
 ```bash
 pip install -r requirements.txt
 ```
 
-### 3. Upload ESP32 Firmware
+### 3. Flash the ESP32-S3 Firmware
 
-1. Open the firmware sketch in Arduino IDE.
-2. Place `abnormality_model.h` and `distance_model.h` alongside the `.ino` file.
-3. Configure the Wi-Fi SSID and password if dashboard connectivity is required.
-4. Select the appropriate ESP32-S3 board.
-5. Upload the firmware.
+1. Open your firmware sketch in **Arduino IDE**.
+2. Place `firmware/abnormality_model.h` and `firmware/distance_model.h` in the same directory as the `.ino` file.
+3. Update the Wi-Fi `SSID` and `password` in the sketch if you want live dashboard streaming.
+4. Select your **ESP32-S3** board and COM port, then compile and upload.
 
-### 4. Run the Dashboard
+### 4. Launch the Live Dashboard
+
+Ensure your host machine and the ESP32-S3 are connected to the same Wi-Fi network, then start Streamlit:
 
 ```bash
 streamlit run python/dashboard.py
 ```
 
-Connect the ESP32 and laptop to the same Wi-Fi network to enable live monitoring.
+---
 
-## 📊 Dashboard Features
+## Dashboard Capabilities
 
-- Live acceleration monitoring.
-- Real-time vibration visualization.
-- ML-based abnormality predictions.
-- Distance prediction analysis.
-- Statistical monitoring.
-- Model information.
-- Alert history.
-- Live sensor data streaming over TCP.
-
-## 🔬 Technology Stack
-
-| Category | Technologies |
-|---|---|
-| Microcontroller | ESP32-S3 |
-| Sensor | MPU6050 |
-| Embedded Programming | C++, Arduino |
-| Machine Learning | Random Forest |
-| ML Deployment | Emlearn |
-| Data Processing | Python, NumPy, Pandas |
-| Visualization | Streamlit, Matplotlib |
-| Communication | Wi-Fi, TCP/IP |
-
-## 🔮 Future Enhancements
-
-- Integration of more advanced vibration sensors.
-- Collection of larger real-world railway vibration datasets.
-- Improved abnormality detection accuracy.
-- Integration of additional TinyML models.
-- GPS-based location tracking.
-- Long-term vibration trend analysis.
-- Testing and validation on railway track environments.
-
-## ⚠️ Disclaimer
-
-RailGuard AI is an academic prototype developed for research and educational purposes. Its predictions have not been validated for operational railway safety or deployment on actual railway infrastructure.
-
-## 👨‍💻 Contributors
-
-**RailGuard AI Project Team**
-
-- Arpan Senapati
-- Ronit Pattnaik
-- Shubhankar Mahanta
-- Sahil Kanta Sahoo
-- Dibyaprakash Kanungo
-- Roshan Subudhi
-
-## 📜 License
-
-This project is intended for educational and research purposes. Add an appropriate open-source license before redistributing the repository.
+* **Live Telemetry:** Real-time TCP stream of three-axis acceleration and vibration waveforms.
+* **Inference Readouts:** Live abnormality status and distance predictions as windows arrive.
+* **Diagnostics & History:** Summary statistics, alert logs, and loaded model metadata.
 
 ---
 
-**RailGuard AI — Intelligent Vibration Monitoring for Safer Railway Infrastructure.**
+## Tech Stack
+
+| Layer | Tools & Libraries |
+| :--- | :--- |
+| **Hardware** | ESP32-S3, MPU6050 |
+| **Embedded** | C++, Arduino Core for ESP32 |
+| **Machine Learning** | Python, Scikit-learn, Joblib, Emlearn |
+| **Data & Visualization** | NumPy, Pandas, Matplotlib, Streamlit |
+| **Networking** | Wi-Fi, TCP/IP |
+
+---
+
+## Roadmap
+
+* Evaluate higher-precision industrial accelerometers.
+* Expand datasets with field-recorded railway track vibrations.
+* Benchmark additional TinyML architectures for improved classification accuracy.
+* Add GPS tagging to map detected abnormalities to track coordinates.
+* Support long-term vibration trend logging and anomaly drift tracking.
+
+---
+
+## Disclaimer
+
+RailGuard AI is an academic research prototype built for educational and experimental purposes. Its models and alerts have **not** been certified or validated for operational railway safety or live railway infrastructure deployment.
+
+---
+
+## Contributors
+
+* **Arpan Senapati**
+* **Ronit Pattnaik**
+* **Sahil Kanta Sahoo**
+* **Dibyaprakash Kanungo**
+* **Roshan Subudhi**
+
+## License
+
+Intended for educational and research use.
